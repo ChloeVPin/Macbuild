@@ -1,0 +1,8 @@
+{
+ "fill":{"solid":"srgb:0.055,0.19,0.55,1.0"},
+ "groups":[
+ {"name":"Rear pane", "layers":[{"name":"Pane","glass":true,"image-name":"Pane.svg"}],"lighting":"individual","specular":true,"translucency":{"enabled":true,"value":0.5}},
+ {"name":"Front lens","layers":[{"name":"Drop","glass":true,"image-name":"Drop.svg"}],"lighting":"individual","specular":true,"translucency":{"enabled":true,"value":0.45}}
+ ],
+ "supported-platforms":{"squares":["macOS"]}
+}

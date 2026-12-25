@@ -1,0 +1,7 @@
+/local/
+/dist/
+__pycache__/
+*.pyc
+*.pem
+*.key
+.DS_Store

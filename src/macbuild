@@ -1,0 +1,246 @@
+#!/bin/bash
+set -euo pipefail
+
+root="$HOME/.local/share/macbuild"
+cli=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+clt=/Library/Developer/CommandLineTools
+fail() { printf 'macbuild: %s\n' "$*" >&2; exit 1; }
+usage() {
+  cat <<'HELP'
+macbuild setup                              Check this Mac and start setup
+macbuild status                             Show the most recent check
+macbuild updates [--json]                   Check compatible stable tools and Software Update
+macbuild update [Xcode.app | Xcode.xip]     Get or import the latest compatible release
+macbuild download                           Open the latest compatible Apple download
+macbuild self-update                       Install the latest signed Macbuild release
+macbuild --version                          Show MacBuild CLI version
+macbuild doctor
+macbuild full COMMAND [ARGS...]              Mount archived tools for one command or shell
+macbuild eject                              Unmount after any long-running tool exits
+macbuild xcodebuild|simctl|devicectl|xctrace|ibtool|xcresulttool [ARGS...]
+macbuild bterm [OUTPUT.app]                  Rebuild Blood Terminal with its native icon
+macbuild COMMAND [ARGS...]                   Run a command with Apple's standalone macOS tools
+macbuild bundle EXECUTABLE BUNDLE_ID OUTPUT.app [ICON]
+macbuild icon ICON OUTPUT_DIRECTORY         Export icons for Contents/Resources
+macbuild actool [ARGS...]                    Run the local Apple asset compiler
+
+Macbuild installs signed releases in the background on use, once a day.
+Set MACBUILD_NO_AUTO_UPDATE=1 to check without installing.
+Set MACBUILD_NO_UPDATE_CHECK=1 to disable background checks.
+ICON must be a source .icon folder. Every build creates a new layered Assets.car.
+Use a new output path. Bundles are ad hoc signed for local use.
+Use CFBundleIconName = AppIcon in your Info.plist when exporting icons separately.
+HELP
+}
+case "${1:-}" in
+  --version|-V) printf 'Macbuild %s\n' "$(cat "$cli/version")"; exit 0 ;;
+  -h|--help|help) usage; exit 0 ;;
+  '') set -- status ;;
+esac
+action=$1
+shift
+tools="$root"
+build=""
+native=""
+selected=$(/usr/bin/xcode-select -p 2>/dev/null || true)
+for candidate in "${selected%/Contents/Developer}" "/Applications/Xcode.app" "$HOME/Applications/Xcode.app"; do
+  if [[ "$candidate" == *.app && -x "$candidate/Contents/Developer/usr/bin/xcodebuild" ]]; then native=$candidate; break; fi
+done
+if [[ -x "$clt/usr/bin/clang" ]]; then
+  export DEVELOPER_DIR="$clt"
+elif [[ -n "$native" ]]; then
+  export DEVELOPER_DIR="$native/Contents/Developer"
+elif [[ "$action" == setup || "$action" == update ]]; then
+  echo 'Install Apple Command Line Tools in the macOS dialog, then rerun macbuild setup.'
+  exec /usr/bin/xcode-select --install
+else
+  fail 'Run macbuild setup to install Apple Command Line Tools.'
+fi
+if [[ -f "$root/active" ]]; then
+  read -r build < "$root/active"
+  [[ "$build" =~ ^[0-9]+[A-Z][0-9]+[a-z]?$ ]] || fail 'Invalid active toolset.'
+  tools="$root/versions/$build"
+else
+  for legacy in "$root"/actool-*; do
+    [[ -d "$legacy" ]] || continue
+    id=${legacy##*/actool-}
+    [[ "$id" =~ ^[0-9]+[A-Z][0-9]+[a-z]?$ ]] || continue
+    [[ -z "$build" ]] || fail "Multiple legacy toolsets found. Select one with macbuild update."
+    build=$id
+  done
+fi
+if [[ -n "$build" ]]; then
+  assetapp="$tools/actool-$build"
+  renderer="$tools/Icon Composer.app/Contents/Executables/ictool"
+  native=""
+elif [[ -n "$native" ]]; then
+  assetapp="$native"
+  renderer="$native/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
+else
+  assetapp="$root/not-installed"
+  renderer=""
+fi
+export MACBUILD_ASSET_APP="$assetapp" MACBUILD_BUILD="$build" MACBUILD_TOOLS="$tools" MACBUILD_NATIVE="$native"
+unset TOOLCHAINS SDKROOT
+if [[ -z "${BLOOD_REPO:-}" && -f "$root/blood-repo" ]]; then
+  read -r BLOOD_REPO < "$root/blood-repo"
+fi
+case "$action" in
+  setup)
+    echo "Developer tools at $DEVELOPER_DIR"
+    if [[ ! -x "$assetapp/Contents/Developer/usr/bin/actool" ]]; then
+      echo 'macbuild update opens Apple’s download page when needed. Import the signed Xcode .xip without installing the editor.'
+    fi
+    exec /usr/bin/python3 -I "$cli/releases.py" updates ;;
+  status|updates|update|download|self-update) exec /usr/bin/python3 -I "$cli/releases.py" "$action" "$@" ;;
+esac
+if [[ "${MACBUILD_NO_UPDATE_CHECK:-0}" != 1 ]]; then
+  /usr/bin/python3 -I "$cli/releases.py" _notice || echo 'macbuild: Could not check for updates.' >&2
+fi
+SDKROOT=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
+if [[ "$DEVELOPER_DIR" == "$clt" ]]; then export PATH="$clt/usr/bin:$PATH"; fi
+assetdev="$assetapp/Contents/Developer"
+actool="$assetdev/usr/bin/actool"
+run_actool() (
+  [[ -x "$actool" && -x "$assetdev/usr/bin/ibtoold" && -x "$renderer" ]] || fail 'No complete icon compiler. Run macbuild update.'
+  export DEVELOPER_DIR="$assetdev"
+  export PATH="$assetdev/usr/bin:$PATH"
+  unset SDKROOT
+  # Invoke the asset compiler in single-process mode so its worker exits with the build.
+  exec "$assetdev/usr/bin/ibtoold" --persona actool --sending-client-environment "$@"
+)
+case "$action" in
+  full) exec /usr/bin/python3 -I "$cli/run.py" "$@" ;;
+  eject) exec /usr/bin/python3 -I "$cli/run.py" --eject ;;
+  xcodebuild|simctl|devicectl|xctrace|ibtool|xcresulttool|metal|metallib|xcstringstool|agvtool|xcsigningtool|mlmodelc)
+    exec /usr/bin/python3 -I "$cli/run.py" /usr/bin/xcrun "$action" "$@" ;;
+  doctor)
+    printf 'Developer directory %s\nSDK %s\n' "$DEVELOPER_DIR" "$SDKROOT"
+    xcrun --sdk macosx --show-sdk-version
+    swift --version
+    swift package --version
+    for tool in clang clang++ ld make lldb dsymutil sourcekit-lsp swiftc swift-build swift-test iconutil sips codesign pkgbuild productbuild notarytool stapler; do
+      xcrun --find "$tool"
+    done
+    [[ -x "$renderer" ]] || fail 'Run macbuild update to get the full toolset.'
+    "$renderer" --version
+    printf 'Local actool %s\n' "$actool"
+    run_actool --version
+    exit 0 ;;
+  ictool) [[ -x "$renderer" ]] || fail 'Run macbuild update to get Icon Composer.'; exec "$renderer" "$@" ;;
+  blood) exec "${BLOOD:-$(command -v blood || echo "${BLOOD_REPO:-$PWD}/../blood-bin/blood")}" "$@" ;;
+  actool) run_actool "$@"; exit 0 ;;
+  cache-icon) fail 'Use macbuild icon SOURCE.icon OUTPUT_DIRECTORY to compile a fresh catalog.' ;;
+  icon|bundle|bterm) ;;
+  *) exec "$action" "$@" ;;
+esac
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/macbuild.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+absolute() { case "$1" in /*) printf '%s\n' "$1";; *) printf '%s/%s\n' "$PWD" "$1";; esac; }
+
+new_path() {
+  [[ ! -e "$1" && ! -L "$1" ]] || fail "Output already exists: $1"
+  mkdir -p "$(dirname "$1")"
+}
+
+export_icon() {
+  local src out=$2
+  src=$(absolute "${1%/}")
+  [[ "$src" == *.icon && -f "$src/icon.json" ]] || fail 'Expected an Icon Composer .icon folder containing icon.json.'
+  mkdir -p "$tmp/compiled" "$out"
+  # Use a stable catalog name even when the source document has a different name.
+  ditto "$src" "$tmp/AppIcon.icon"
+  if ! run_actool "$tmp/AppIcon.icon" --compile "$tmp/compiled" --app-icon AppIcon \
+    --target-device mac --platform macosx --minimum-deployment-target 26.0 \
+    --enable-on-demand-resources NO --development-region en --include-all-app-icons \
+    --standalone-icon-behavior none --output-partial-info-plist "$tmp/partial.plist" \
+    --warnings --errors --output-format human-readable-text >"$tmp/actool.log" 2>&1; then
+    cat "$tmp/actool.log" >&2
+    fail 'Icon compilation failed.'
+  fi
+  sed '/com.apple.actool.compilation-results/,$d' "$tmp/actool.log" >&2
+  local car="$tmp/compiled/Assets.car"
+  [[ -s "$car" ]] || fail 'actool did not produce a catalog.'
+  /usr/bin/assetutil --info "$car" > "$tmp/metadata.json"
+  /usr/bin/python3 - "$tmp/metadata.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as source:
+    assets = json.load(source)
+stacks = [r for r in assets if r.get("AssetType") == "IconImageStack" and r.get("Name") == "AppIcon"]
+if not stacks or not all(r.get("Layers") and r.get("LayerCount", 0) > 0 for r in stacks):
+    sys.exit("macbuild: missing AppIcon layer data, refusing to package the catalog")
+print("Verified live icon layers in " + ", ".join(r.get("Appearance", "default") for r in stacks), file=sys.stderr)
+PY
+  mv "$car" "$out/Assets.car"
+}
+
+if [[ "$action" == bterm ]]; then
+  [[ $# -le 1 ]] || fail 'Usage: macbuild bterm [OUTPUT.app]'
+  repo="${BLOOD_REPO:-$PWD}"
+  project="$repo/apps/bterm"
+  source_icon="$project/assets/AppIcon.icon"
+  out=${1:-"$HOME/Library/Developer/macbuild/$(date +%Y%m%d-%H%M%S)/Blood Terminal.app"}
+  dest=$(absolute "${out%/}")
+  [[ "$dest" == *.app && "$(basename "$dest")" != .app ]] || fail 'Choose a .app output.'
+  new_path "$dest"
+  tool="${BLOOD:-$repo/../blood-bin/blood}"
+  [[ -x "$tool" ]] || fail "Missing Blood compiler at $tool"
+  (cd "$repo" && "$tool" build bterm.main -o "$tmp/bterm")
+  set -- "$tmp/bterm" local.macbuild.bterm "$dest" "$source_icon"
+fi
+
+if [[ "$action" == icon ]]; then
+  [[ $# == 2 && -n "$2" ]] || fail 'Usage: macbuild icon ICON OUTPUT_DIRECTORY'
+  dest=$(absolute "$2")
+  new_path "$dest"
+  export_icon "$1" "$tmp/resources"
+  mv "$tmp/resources" "$dest"
+  echo "$dest"
+  exit 0
+fi
+
+[[ $# == 3 || $# == 4 ]] || fail 'Usage: macbuild bundle EXECUTABLE BUNDLE_ID OUTPUT.app [ICON]'
+[[ -f "$1" && -x "$1" ]] || fail "Expected an executable: $1"
+[[ "$2" =~ ^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$ ]] || fail 'Expected a reverse-DNS bundle identifier.'
+dest=$(absolute "${3%/}")
+name=$(basename "$dest" .app)
+if [[ "$action" == bterm ]]; then name="Blood Terminal"; fi
+exe=$name
+if [[ "$action" == bterm ]]; then exe=bterm; fi
+[[ "$dest" == *.app && "$name" != .app ]] || fail 'Choose a .app output.'
+new_path "$dest"
+app="$tmp/$name.app"
+contents="$app/Contents"
+plist="$contents/Info.plist"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+cp "$(absolute "$1")" "$contents/MacOS/$exe"
+plutil -create xml1 "$plist"
+field() { plutil -insert "$1" -string "$2" "$plist"; }
+field CFBundleExecutable "$exe"
+field CFBundleName "$name"
+field CFBundleIdentifier "$2"
+field CFBundlePackageType APPL
+field CFBundleVersion 1
+if [[ "$action" == bterm ]]; then
+  field CFBundleDevelopmentRegion en
+  field CFBundleDisplayName "$name"
+  field CFBundleInfoDictionaryVersion 6.0
+  field CFBundleShortVersionString "${BTERM_VERSION:-0.1.0}"
+  field LSApplicationCategoryType public.app-category.developer-tools
+  field LSMinimumSystemVersion "${MACOSX_DEPLOYMENT_TARGET:-15.0}"
+  plutil -insert NSHighResolutionCapable -bool true "$plist"
+  plutil -insert NSSupportsAutomaticGraphicsSwitching -bool true "$plist"
+else
+  field CFBundleShortVersionString 1.0
+fi
+if [[ $# == 4 ]]; then
+  export_icon "$4" "$contents/Resources"
+  field CFBundleIconName AppIcon
+fi
+plutil -lint "$plist" >/dev/null
+codesign --force --sign - "$app"
+codesign --verify --strict --deep "$app"
+mv "$app" "$dest"
+echo "$dest"
