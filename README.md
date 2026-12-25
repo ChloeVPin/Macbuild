@@ -21,7 +21,7 @@ macbuild --version
 ```
 
 ```
-Macbuild 0.4.0
+Macbuild 0.4.1
 ```
 
 [Installer source](install.sh) · [Releases](https://github.com/ChloeVPin/Macbuild/releases) · [Apple downloads](https://developer.apple.com/xcode/resources/) · [Xcode compatibility](https://developer.apple.com/support/xcode/)
