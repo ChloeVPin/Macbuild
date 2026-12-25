@@ -6,9 +6,13 @@ Build macOS apps and compile layered Liquid Glass icons from the terminal, with 
 
 ## Install
 
-[Download Macbuild for macOS](https://github.com/ChloeVPin/Macbuild/releases/latest/download/Macbuild.zip), unzip it, and run `install.command` in the Macbuild folder. The shell installer is not Apple-notarized. If macOS prompts you to install Command Line Tools, finish that step and run `macbuild setup`.
+```sh
+curl -fsSL https://github.com/ChloeVPin/Macbuild/releases/latest/download/install.sh | /bin/bash
+```
 
-Macbuild checks GitHub on use once a day and installs signed releases automatically. Set `MACBUILD_NO_AUTO_UPDATE=1` to check without installing. Apple toolchain updates stay manual through `macbuild update`.
+Keep Terminal open. Macbuild reuses existing tools or waits while you approve Apple's Command Line Tools installer. If prompted, sign in with Apple and save the multi-gigabyte Xcode archive in Downloads. Macbuild imports it locally and tests a native build and layered icon.
+
+If needed, the installer adds `~/.local/bin` to your zsh or Bash profile. Open a new terminal to use `macbuild` by name. Macbuild installs signed releases daily on use. Apple toolchain updates stay manual through `macbuild update`.
 
 ## Usage
 
@@ -17,7 +21,7 @@ macbuild --version
 ```
 
 ```
-Macbuild 0.3.0
+Macbuild 0.4.0
 ```
 
-[Releases](https://github.com/ChloeVPin/Macbuild/releases) · [Apple downloads](https://developer.apple.com/xcode/resources/) · [Xcode compatibility](https://developer.apple.com/support/xcode/)
+[Installer source](install.sh) · [Releases](https://github.com/ChloeVPin/Macbuild/releases) · [Apple downloads](https://developer.apple.com/xcode/resources/) · [Xcode compatibility](https://developer.apple.com/support/xcode/)
