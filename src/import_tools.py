@@ -94,9 +94,9 @@ def validate(app, data, release):
         raise ValueError(f"Expected stable {data['target']} {data['build']}, got {version} {build}.")
     if not data["build"] and (not build[-1].isdigit() or re.search("beta|preview|rc[0-9]*[.]app", app.name, re.I)):
         raise ValueError("This release cannot be confirmed as stable.")
-    requirement = ('anchor apple generic and identifier "com.apple.dt.Xcode" and '
+    requirement = ('identifier "com.apple.dt.Xcode" and (anchor apple or anchor apple generic and '
                    '(certificate leaf[field.1.2.840.113635.100.6.1.9] exists or '
-                   '(certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[subject.OU] = "59GAB85EFG" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists))')
+                   '(certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[subject.OU] = "59GAB85EFG" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists)))')
     run("/usr/bin/codesign", "--verify", "--strict", "-R=" + requirement, app)
     with (app / "Contents/Info.plist").open("rb") as f:
         info = plistlib.load(f)
