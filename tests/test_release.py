@@ -27,6 +27,9 @@ class ReleaseTests(unittest.TestCase):
                        check=True, capture_output=True)
         subprocess.run(["/usr/bin/openssl", "rsa", "-in", key, "-pubout",
                         "-out", cls.source / "release.pub"], check=True, capture_output=True)
+        installer = (PROJECT / "install.sh").read_bytes()
+        (base / "install.sh").write_bytes(installer.replace(
+            (PROJECT / "src/release.pub").read_bytes(), (cls.source / "release.pub").read_bytes()))
         shutil.copy(PROJECT / "package-release.py", base)
         subprocess.run([sys.executable, base / "package-release.py"],
                        env=dict(os.environ, HOME=str(base)), capture_output=True, check=True)

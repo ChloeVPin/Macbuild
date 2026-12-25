@@ -402,12 +402,35 @@ def archives(data):
     return [folder / f"Xcode_{data['target']}{suffix}.xip" for suffix in suffixes]
 
 
-def update(data, args):
+def download_url(data):
+    version = data["target"]
+    if ver(version) < (26, 0, 0):
+        return DOWNLOAD + "%20" + version
+    suffix = ""
+    if ver(version) < (27, 0, 0):
+        suffix = "_Apple_silicon" if data["arch"] == "arm64" else "_Universal"
+    return ("https://developer.apple.com/services-account/download?path=/Developer_Tools/"
+            f"Xcode_{version}/Xcode_{version}{suffix}.xip")
+
+
+def update(data, args, setup=False):
     source = Path(args[0]).expanduser() if args else None
     active = local()
     state = decision(data, active)
-    describe(data, active)
+    if setup and active and ver(active["version"]) < (26, 0, 0):
+        print("Layered icons require Xcode 26 or later. Update Xcode with macbuild update.")
+        return 2
+    if setup and active:
+        describe(data, active)
+        return 0
+    if setup and data.get("target") and ver(data["target"]) < (26, 0, 0):
+        print("No compatible Xcode 26 or newer for layered icons. Check " + SUPPORT)
+        return 2
+    if not setup:
+        describe(data, active)
     if state in ("stale", "unverified", "incompatible", "ahead"):
+        if setup:
+            describe(data, active)
         return 2
     if not source and state in ("current", "version-match"):
         return 0
@@ -429,15 +452,17 @@ def update(data, args):
     if not source:
         if os.environ.get("MACBUILD_NATIVE") and (Path(os.environ["MACBUILD_NATIVE"]) / "Contents/_MASReceipt/receipt").is_file() and target == data.get("latest"):
             url = "https://apps.apple.com/app/id497799835"
-            print("Update your installed Xcode in the App Store. MacBuild picks it up automatically.")
+            print("Update your installed Xcode in the App Store. Macbuild picks it up automatically.")
             print(url)
             if sys.stdout.isatty():
                 subprocess.run(["/usr/bin/open", url], check=True)
             return 2
-        url = DOWNLOAD + "%20" + target
-        print(f"Download stable Xcode {target} from Apple. Save the .xip in Downloads or pass its path to macbuild update.")
-        print(url)
+        url = download_url(data)
+        print(f"Opening Apple's Xcode {target} download for the full toolchain and layered icons.")
+        print("Sign in with Apple if prompted. Save the .xip in Downloads. This is a multi-gigabyte download.")
+        print("If the download does not start, use " + DOWNLOAD + "%20" + target)
         if not (sys.stdout.isatty() and sys.stdin.isatty()):
+            print("No interactive terminal. Save the archive in Downloads and run macbuild setup to resume.")
             return 2
         subprocess.run(["/usr/bin/open", url], check=True)
         print(f"Waiting for Xcode {target} in Downloads. Ctrl-C stops waiting.")
@@ -505,8 +530,8 @@ def main(args):
             print(url)
             subprocess.run(["/usr/bin/open", url], check=True)
             return 0
-        if action == "update":
-            return update(data, opts)
+        if action in ("setup", "update"):
+            return update(data, opts, setup=action == "setup")
         active = local()
         if opts == ["--json"]:
             print(json.dumps(dict(data, active=active, status=decision(data, active)), indent=2))

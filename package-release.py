@@ -1,4 +1,4 @@
-"""Build and sign the two assets for a stable GitHub release."""
+"""Build the installer and sign the release manifest for a stable GitHub release."""
 import base64
 import hashlib
 import json
@@ -12,6 +12,9 @@ base = Path(__file__).resolve().parent
 src = base / "src"
 dist = base / "dist"
 dist.mkdir(exist_ok=True)
+installer = (base / "install.sh").read_bytes()
+if (src / "release.pub").read_bytes() not in installer:
+    raise ValueError("Installer verification key mismatch")
 key = Path.home() / ".config/macbuild/release.pem"
 version = (src / "version").read_text().strip()
 if not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", version):
@@ -37,6 +40,10 @@ with tempfile.TemporaryDirectory(dir=dist) as tmp:
     manifest = dict(version=version, sha256=digest, signature=base64.b64encode(signature).decode("ascii"))
     path = Path(tmp) / "latest.json"
     path.write_text(json.dumps(manifest, indent=2) + "\n")
+    script = Path(tmp) / "install.sh"
+    script.write_bytes(installer)
+    script.chmod(0o755)
+    script.replace(dist / script.name)
     archive.replace(dist / archive.name)
     path.replace(dist / path.name)
 print(f"Macbuild v{version}  {digest}")

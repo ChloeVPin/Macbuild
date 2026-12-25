@@ -30,6 +30,26 @@ mv -f "$launcher" "$bin/macbuild"
 printf 'Installed Macbuild %s at %s\n' "$version" "$bin/macbuild"
 case ":$PATH:" in
   *":$bin:"*) ;;
-  *) echo 'To use macbuild by name in your terminal, run  export PATH="$HOME/.local/bin:$PATH"' ;;
+  *)
+    profile=""
+    case "${SHELL:-/bin/zsh}" in
+      */zsh) profile="${ZDOTDIR:-$HOME}/.zshrc" ;;
+      */bash)
+        profile="$HOME/.bash_profile"
+        if [[ ! -e "$profile" ]]; then
+          for file in "$HOME/.bash_login" "$HOME/.profile"; do
+            if [[ -f "$file" ]]; then profile=$file; break; fi
+          done
+        fi ;;
+    esac
+    if [[ -n "$profile" && "${MACBUILD_NO_PATH:-0}" != 1 ]]; then
+      line='case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$PATH:$HOME/.local/bin" ;; esac # Macbuild'
+      if ! grep -Fqx "$line" "$profile" 2>/dev/null; then
+        if printf '\n%s\n' "$line" >>"$profile"; then echo "Added ~/.local/bin to $profile for new terminals."
+        else echo 'Could not configure your shell. Add ~/.local/bin to PATH.' >&2; fi
+      fi
+    fi
+    echo 'In this terminal use ~/.local/bin/macbuild. Open a new terminal to use macbuild by name.'
+    ;;
 esac
 exec "$bin/macbuild" setup

@@ -7,13 +7,13 @@ clt=/Library/Developer/CommandLineTools
 fail() { printf 'macbuild: %s\n' "$*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-macbuild setup                              Check this Mac and start setup
+macbuild setup                              Install missing Apple tools and verify the SDK
 macbuild status                             Show the most recent check
 macbuild updates [--json]                   Check compatible stable tools and Software Update
 macbuild update [Xcode.app | Xcode.xip]     Get or import the latest compatible release
 macbuild download                           Open the latest compatible Apple download
 macbuild self-update                       Install the latest signed Macbuild release
-macbuild --version                          Show MacBuild CLI version
+macbuild --version                          Show Macbuild version
 macbuild doctor
 macbuild full COMMAND [ARGS...]              Mount archived tools for one command or shell
 macbuild eject                              Unmount after any long-running tool exits
@@ -46,13 +46,22 @@ selected=$(/usr/bin/xcode-select -p 2>/dev/null || true)
 for candidate in "${selected%/Contents/Developer}" "/Applications/Xcode.app" "$HOME/Applications/Xcode.app"; do
   if [[ "$candidate" == *.app && -x "$candidate/Contents/Developer/usr/bin/xcodebuild" ]]; then native=$candidate; break; fi
 done
-if [[ -x "$clt/usr/bin/clang" ]]; then
+clt_ready() {
+  [[ -x "$clt/usr/bin/clang" && -x "$clt/usr/bin/python3" && -d "$clt/SDKs/MacOSX.sdk" ]]
+}
+if clt_ready; then
   export DEVELOPER_DIR="$clt"
 elif [[ -n "$native" ]]; then
   export DEVELOPER_DIR="$native/Contents/Developer"
 elif [[ "$action" == setup || "$action" == update ]]; then
-  echo 'Install Apple Command Line Tools in the macOS dialog, then rerun macbuild setup.'
-  exec /usr/bin/xcode-select --install
+  echo 'Choose Install in the Apple dialog and review the license. Macbuild will continue automatically.'
+  /usr/bin/xcode-select --install || echo 'Waiting for Apple Command Line Tools. Press Ctrl-C to stop.'
+  deadline=$((SECONDS + 3600))
+  until clt_ready && /usr/sbin/pkgutil --pkg-info com.apple.pkg.CLTools_Executables >/dev/null 2>&1; do
+    (( SECONDS < deadline )) || fail 'Apple Command Line Tools are still unavailable. Run macbuild setup to resume.'
+    sleep 3
+  done
+  export DEVELOPER_DIR="$clt"
 else
   fail 'Run macbuild setup to install Apple Command Line Tools.'
 fi
@@ -87,11 +96,17 @@ if [[ -z "${BLOOD_REPO:-}" && -f "$root/blood-repo" ]]; then
 fi
 case "$action" in
   setup)
-    echo "Developer tools at $DEVELOPER_DIR"
-    if [[ ! -x "$assetapp/Contents/Developer/usr/bin/actool" ]]; then
-      echo 'macbuild update opens Apple’s download page when needed. Import the signed Xcode .xip without installing the editor.'
-    fi
-    exec /usr/bin/python3 -I "$cli/releases.py" updates ;;
+    echo "Checking developer tools at $DEVELOPER_DIR"
+    /usr/bin/xcrun --sdk macosx --show-sdk-path >/dev/null || fail 'No working macOS SDK. Check Apple Software Update or finish Xcode first launch.'
+    /usr/bin/xcrun --find clang >/dev/null || fail 'Apple clang is unavailable.'
+    /usr/bin/python3 -I "$cli/releases.py" setup
+    smoke=$(mktemp -d "${TMPDIR:-/tmp}/macbuild-setup.XXXXXXXX")
+    trap 'rm -rf -- "$smoke"' EXIT
+    echo 'Checking a native build and a layered icon…'
+    printf 'int main(void) { return 0; }\n' | /usr/bin/xcrun --sdk macosx clang -x c - -o "$smoke/check"
+    MACBUILD_NO_UPDATE_CHECK=1 "$cli/macbuild" icon "$cli/Probe.icon" "$smoke/icon" >/dev/null
+    echo 'Macbuild is ready.'
+    exit 0 ;;
   status|updates|update|download|self-update) exec /usr/bin/python3 -I "$cli/releases.py" "$action" "$@" ;;
 esac
 if [[ "${MACBUILD_NO_UPDATE_CHECK:-0}" != 1 ]]; then
